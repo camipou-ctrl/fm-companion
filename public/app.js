@@ -1,4 +1,4 @@
-import { chain, bestOrders, fusionIndex } from './engine.js';
+import { chain, bestOrders, fusionIndex, assessCombo } from './engine.js';
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, ch => ({
@@ -45,7 +45,13 @@ connection();
 async function start() {
   const response = await fetch('./data.json');
   if (!response.ok) throw new Error('No se pudo cargar la base');
-  const data = await response.json();
+  const [data, art] = await Promise.all([
+    response.json(),
+    fetch('./art.json').then(res => res.ok ? res.json() : {}).catch(() => ({})),
+  ]);
+  document.addEventListener('error', event => {
+    if (event.target.matches?.('.card-art img')) event.target.hidden = true;
+  }, true);
   const cards = data.cards.map(([id, name, type, atk, def, code, cost, level]) => ({
     id, name, type, atk, def, code, cost, level,
     search: normalize([idText(id), name, code, types[type], type].join(' ')),
@@ -78,8 +84,18 @@ async function start() {
     const name = escape(byId.get(id).name);
     return `<span class="qty"><button data-qty="-1" data-id="${id}" aria-label="Quitar copia de ${name}" ${count(id) ? '' : 'disabled'}>−</button><output>${count(id)}</output><button data-qty="1" data-id="${id}" aria-label="Añadir copia de ${name}">+</button></span>`;
   }
+  function artwork(card, size = '') {
+    const image = art[card.id];
+    const label = image?.[1] ? 'Impresión TCG' : 'Arte de Forbidden Memories';
+    return `<figure class="card-art ${size}"><span aria-hidden="true">#${idText(card.id)}</span>
+      ${image ? `<img src="${escape(image[0])}" alt="${escape(card.name)} · ${label}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
+      ${image?.[1] && size !== 'mini' ? '<figcaption>Arte TCG</figcaption>' : ''}</figure>`;
+  }
+  const stats = card => card.atk == null ? '<span class="hint">Sin ATK ni DEF</span>' :
+    `<span class="stat">ATK <strong>${num.format(card.atk)}</strong></span><span class="stat">DEF <strong>${num.format(card.def)}</strong></span>`;
   function tile(card) {
     return `<article class="tile"><span class="meta">#${idText(card.id)} · ${types[card.type]}</span>
+      ${artwork(card)}
       ${cardLink(card.id)}
       <small>${card.atk == null ? '' : `ATK ${card.atk} · DEF ${card.def} · `}${card.code ?? 'Sin código'}</small>
       <div class="line"><small>${card.cost == null ? 'Sin canje' : `★ ${num.format(card.cost)}`}</small>${qty(card.id)}</div></article>`;
@@ -135,6 +151,7 @@ async function start() {
     activeCard = id;
     const fusionRows = [...partners.get(id)].sort((a,b)=>(byId.get(b[1]).atk??0)-(byId.get(a[1]).atk??0));
     $('card-body').innerHTML = `<button class="close" data-close aria-label="Cerrar ficha">×</button>
+      ${artwork(c,'detail-art')}
       <p class="meta">#${idText(id)} · ${types[c.type]}</p><h2 id="card-title">${escape(c.name)}</h2>
       <p>${c.atk == null ? '' : `ATK ${c.atk} · DEF ${c.def} · Nivel ${c.level}<br>`}
       Código ${c.code ? `<strong>${c.code}</strong>` : 'no disponible'} · ${c.cost == null ? 'Sin canje' : `★ ${num.format(c.cost)}`}</p>
@@ -210,19 +227,52 @@ async function start() {
     const hand = state.hand;
     const index = state.glitches ? completeIndex : regularIndex;
     const trace = hand.length >= 2 ? chain(hand,index) : null;
-    const suggestions = trace ? bestOrders(hand,index,id=>byId.get(id).atk??-1) : [];
+    const final = trace && byId.get(trace.result);
+    const rating = trace && assessCombo(hand, trace, id => byId.get(id));
+    const failures = trace?.steps.filter(step => !step.fused).length ?? 0;
+    const suggestions = trace ? bestOrders(hand,index,id=>byId.get(id).atk??-1)
+      .filter(item => item.order.some((id, i) => id !== hand[i]))
+      .filter(item => {
+        const card = byId.get(item.result);
+        const last = item.steps.at(-1);
+        return last.fused && ((card.atk ?? -1) > (final.atk ?? -1)
+          || ((card.atk ?? -1) === (final.atk ?? -1)
+            && ((card.def ?? -1) > (final.def ?? -1) || item.steps.length - item.successes < failures)));
+      }).slice(0, 3) : [];
+    const missing = Math.max(0, hand.length - 2);
+    const upgrades = trace ? [...new Set(hand)].flatMap(material =>
+      partners.get(material).map(([partner, result]) => ({material, partner, result})))
+      .filter(({partner, result, material}) => (byId.get(result).atk ?? -1) > (final.atk ?? -1)
+        && (partner !== material || hand.filter(id => id === material).length > 1 || count(partner) > 1))
+      .sort((a,b) => Number(Boolean(count(b.partner))) - Number(Boolean(count(a.partner)))
+        || byId.get(b.result).atk - byId.get(a.result).atk)
+      .filter((row, i, rows) => rows.findIndex(other => other.result === row.result) === i).slice(0,3) : [];
     $('hand').innerHTML = `<div class="panel stack"><strong>Materiales elegidos (${hand.length}/5)</strong>
-      ${hand.map((id,i)=>`<div class="order"><span>${i+1}. ${cardLink(id)}</span>
+      ${hand.map((id,i)=>`<div class="order"><span class="material">${artwork(byId.get(id),'mini')} ${i+1}. ${cardLink(id)}</span>
       <button data-move="-1" data-at="${i}" aria-label="Subir carta ${i+1}" ${i===0?'disabled':''}>↑</button>
       <button data-move="1" data-at="${i}" aria-label="Bajar carta ${i+1}" ${i===hand.length-1?'disabled':''}>↓</button>
       <button data-remove="${i}" aria-label="Quitar carta ${i+1}">×</button></div>`).join('')}
       <label class="toggle"><input id="glitches" type="checkbox" ${state.glitches?'checked':''}> Incluir las 15 fusiones por fallo del juego</label></div>
-      ${trace ? `<div class="panel"><h3>Resultado del orden elegido</h3><ol class="steps">
-      ${trace.steps.map(s=>`<li>${cardLink(s.first)} + ${cardLink(s.second)} → ${s.fused?cardLink(s.result):`Sin fusión. Sigue ${cardLink(s.result)}.`}</li>`).join('')}</ol>
-      <p class="result">Carta final · ${cardLink(trace.result)}</p></div>
-      <details class="group"><summary>Resultados con otros órdenes (${suggestions.length})</summary>
-      ${suggestions.length ? suggestions.map(s=>`<p>${cardLink(s.result)} · ${s.successes} fusiones<br>
-      <small>${s.order.map(id=>escape(byId.get(id).name)).join(' → ')}</small></p>`).join('') : '<p>Ningún orden produce una fusión.</p>'}</details>`
+      ${trace ? `<div class="panel combo-result"><h3>Resultado del orden elegido</h3>
+      <div class="result-layout">${artwork(final,'result-art')}<div>
+      <p class="result">Carta final · ${cardLink(final.id)}</p>
+      <div class="stats">${stats(final)}</div>
+      <p class="rating ${rating.tone}">${rating.label}</p><p>${rating.note}</p></div></div>
+      <details><summary>Ver pasos de fusión</summary><ol class="steps">
+      ${trace.steps.map(s=>`<li>${cardLink(s.first)} + ${cardLink(s.second)} → ${s.fused?cardLink(s.result):`Sin fusión. Sigue ${cardLink(s.result)}.`}</li>`).join('')}</ol></details></div>
+      <div class="panel"><h3>Sugerencias</h3>
+      ${suggestions.map(s=>`<div class="suggestion">${cardLink(s.result)} <span class="stats">${stats(byId.get(s.result))}</span>
+      <p class="hint">${s.order.map(id=>escape(byId.get(id).name)).join(' → ')}</p>
+      <button data-order="${s.order.join(',')}">Aplicar orden</button></div>`).join('')}
+      ${upgrades.map(({material,partner,result})=>`<div class="suggestion">
+      <div>${cardLink(material)} + ${cardLink(partner)} → ${cardLink(result)}</div>
+      <span class="stats">${stats(byId.get(result))}</span>
+      ${count(partner) ? '<small>En tu colección</small>' : ''}
+      <button data-order="${material},${partner}">Probar este par</button>
+      </div>`).join('')}
+      ${!suggestions.length && !upgrades.length ? '<p class="hint">No se encontró un orden ni un par sugerido con mejor resultado para estos materiales.</p>' : ''}
+      ${missing && upgrades.length ? '<small>Probar un par sustituye los materiales elegidos en la calculadora.</small>' : ''}
+      <details><summary>Cómo se evalúa el combo</summary><p class="hint">Se comparan el ATK y la DEF base de la carta final con los valores más altos de tus materiales. Un buen combo suma al menos 300 ATK sin intentos fallidos. La nota no considera al rival ni las estrellas guardianas.</p></details></div>`
       : '<p class="hint">Añade al menos dos cartas para calcular.</p>'}`;
   }
   function render() {
@@ -304,6 +354,11 @@ async function start() {
         updateCalculator();
         $('pick').focus();
       }
+    }
+    if (d.order) {
+      state.hand = d.order.split(',').map(Number);
+      updateCalculator();
+      $('hand').querySelector('.combo-result')?.scrollIntoView({block:'nearest'});
     }
     if (d.remove !== undefined) {
       state.hand.splice(+d.remove,1);

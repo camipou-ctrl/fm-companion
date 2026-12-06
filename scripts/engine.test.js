@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { bestOrders, chain, fusionIndex, pairKey } from '../public/engine.js';
+import { bestOrders, chain, fusionIndex, pairKey, assessCombo } from '../public/engine.js';
 
 const data = JSON.parse(readFileSync(new URL('../public/data.json', import.meta.url)));
 const index = fusionIndex(data.fusions);
@@ -35,4 +35,15 @@ test('optional glitch fusions remain separate', () => {
   assert.equal(data.glitches.length,15);
   assert.equal(index.has(pairKey(23,147)), false);
   assert.equal(fusionIndex([...data.fusions,...data.glitches]).get(pairKey(23,147)),4);
+});
+
+test('combo grading accounts for stat gains and discarded results', () => {
+  const card = id => {
+    const [, , , atk, def] = data.cards[id - 1];
+    return { atk, def };
+  };
+  assert.equal(assessCombo([4,425], chain([4,425],index), card).label, 'Buen combo');
+  assert.equal(assessCombo([1,4], chain([1,4],index), card).label, 'Mal combo');
+  assert.equal(assessCombo([4,425,1], chain([4,425,1],index), card).tone, 'weak');
+  assert.equal(assessCombo([301,4,425], chain([301,4,425],index), card).tone, 'situational');
 });

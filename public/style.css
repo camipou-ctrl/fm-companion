@@ -60,3 +60,22 @@ dialog::backdrop{background:#07060ccf}
 .pager{margin-top:1rem}
 #hand{margin-top:1rem}
 button:disabled{opacity:.48;cursor:default}
+.card-art{position:relative;display:grid;place-items:center;overflow:hidden;width:min(100%,8rem);aspect-ratio:7/10;margin:0 auto;background:#161321;border:1px solid var(--stroke);border-radius:8px;color:var(--muted)}
+.card-art img{position:absolute;width:100%;height:100%;object-fit:contain}
+.card-art figcaption{position:absolute;bottom:0;padding:.1rem .3rem;background:#11101bee;color:var(--text);font-size:.68rem}
+.card-art.detail-art{margin:0 1rem .65rem 0;float:left;width:6rem}
+#card-body .stack{clear:both}
+.card-art.mini{width:2rem;flex-shrink:0;margin:0}
+.material{display:flex;align-items:center;gap:.4rem}
+.result-layout{display:flex;gap:1rem;align-items:center;margin:.7rem 0}
+.result-layout .card-art{flex:0 0 clamp(4.5rem,20vw,8rem);margin:0}
+.stats{display:inline-flex;flex-wrap:wrap;gap:.45rem}
+.stat{display:inline-flex;gap:.35rem;align-items:center;background:var(--panel);border:1px solid var(--stroke);border-radius:7px;padding:.2rem .5rem;color:var(--gold);font-size:.83rem}
+.stat strong{font-size:1rem;color:var(--text)}
+.rating{font-weight:750;margin:.65rem 0 .2rem}
+.rating.good{color:var(--green)}
+.rating.weak{color:#ffa9b2}
+.rating.situational{color:var(--gold)}
+.suggestion{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center;padding:.55rem 0;border-bottom:1px solid var(--stroke)}
+.suggestion p{margin:0}
+.suggestion button:not(.card-link){margin-left:auto}

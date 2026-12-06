@@ -1,5 +1,6 @@
 """Run with the application server active and Playwright installed."""
 from os import environ
+from re import compile as regex
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -40,6 +41,14 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="Quitar carta 4").click()
     page.get_by_role("button", name="Quitar carta 3").click()
     expect(page.locator(".result")).to_contain_text("Twin-headed Thunder Dragon")
+    expect(page.locator(".combo-result .stats")).to_contain_text("ATK 2.800")
+    expect(page.locator(".combo-result .stats")).to_contain_text("DEF 2.100")
+    expect(page.get_by_text("Buen combo", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Sugerencias")).to_be_visible()
+    expect(page.locator(".result-art img")).to_have_attribute("src", regex("https://"))
+    page.get_by_label("Añadir material").fill("001")
+    page.locator("#picks button").filter(has_text="#001 ·").click()
+    expect(page.get_by_text("Mal combo", exact=True)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile horizontal overflow"
     assert page.evaluate("Boolean(navigator.serviceWorker.controller)")
     context.set_offline(True)
