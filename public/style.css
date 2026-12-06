@@ -82,3 +82,5 @@ button:disabled{opacity:.48;cursor:default}
 
 #fusion-filters{margin-top:1.6rem}
 .family-pairs{margin-top:.7rem}
+
+.fusion-condition{color:var(--gold);margin:.3rem 0;font-size:.9rem}

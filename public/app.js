@@ -88,7 +88,37 @@ async function start() {
   const familyOptions = [['Female','Mujer'], ...typeOptions];
   const familyName = key => key === 'Female' ? 'Mujer' : types[key];
   const inFamily = (card, key) => key === 'Female' ? female.has(card.id) : card.type === key;
-  const familyTags = card => female.has(card.id) ? [card.type,'Female'] : [card.type];
+  // Female is a material condition for these recipes, rather than an extra
+  // type on every fusion involving a card from the group.
+  const femaleResults = new Map([
+    ['Rock', new Set([531])], ['Beast', new Set([627])],
+    ['Fairy', new Set([582])], ['Plant', new Set([638])],
+    ['Fish', new Set([251,431,626])],
+  ]);
+  function matchesRecipe(first, second, family, partner, result) {
+    if (!inFamily(first,family) || !inFamily(second,partner)) return false;
+    if (family === 'Female') return femaleResults.get(partner)?.has(result) ?? false;
+    if (partner === 'Female') return femaleResults.get(family)?.has(result) ?? false;
+    return true;
+  }
+  const attackRules = {
+    'Pyro|Warrior': {
+      133: 'Ambos materiales por debajo de 1.100 ATK.',
+      15: 'ATK más alto entre 1.100 y 1.799. Con Dragon Piper, el Guerrero necesita al menos 1.100 ATK.',
+      473: 'ATK más alto entre 1.800 y 1.899.',
+    },
+    'Dragon|Thunder': {
+      425: 'Ambos materiales por debajo de 1.600 ATK.',
+      613: 'ATK más alto entre 1.600 y 2.799.',
+    },
+    'Dragon|Rock': {426: 'Ambos materiales por debajo de 2.000 ATK.'},
+    'Dragon|Plant': {571: 'Ambos materiales por debajo de 2.100 ATK.'},
+    'Plant|Zombie': {
+      228: 'Ambos materiales por debajo de 1.000 ATK.',
+      99: 'ATK más alto entre 1.000 y 1.799.',
+    },
+  };
+  const attackRule = (a,b,result) => attackRules[[a,b].sort().join('|')]?.[result];
   const currentPage = () => {
     const hash = location.hash.slice(1);
     return ['cartas','drops','fusiones','calcular','coleccion'].includes(hash) ? hash : 'cartas';
@@ -177,17 +207,17 @@ async function start() {
     if (!cardDialog.open) cardDialog.showModal();
   }
   const common = [
-    ['Rock','Female','Roca + Mujer puede dar Mystical Sand (2.100 ATK / 1.700 DEF). Ejemplo: Ancient Jar + Mystical Elf. El filtro Mujer reúne las cartas que pueden formar Mystical Sand con alguna Roca.'],
+    ['Rock','Female','Roca + Mujer puede dar Mystical Sand (2.100 ATK / 1.700 DEF). Ejemplo: Ancient Jar + Mystical Elf. Ver pares exactos muestra las cartas compatibles.'],
     ['Beast','Warrior','Busca Tiger Axe con materiales de ATK bajo. Algunas guerreras también pueden formar Nekogal #2.'],
     ['Dragon','Thunder','Si ambos materiales tienen menos de 1.600 ATK, busca Thunder Dragon. Si alguno tiene 1.600 ATK o más y ambos tienen menos de 2.800, busca Twin-headed Thunder Dragon.'],
     ['Dragon','Rock','La regla habitual da Stone D. cuando ambos materiales tienen menos de 2.000 ATK.'],
     ['Dragon','Plant','La regla habitual da B. Dragon Jungle King cuando ambos materiales tienen menos de 2.100 ATK.'],
-    ['Warrior','Pyro','Busca Charubin the Fire Knight por debajo de 1.100 ATK, Flame Swordsman desde 1.100 hasta 1.799 y Vermillion Sparrow desde 1.800 hasta 1.899 ATK.'],
-    ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK, Kairyu-shin desde 1.600 hasta 1.799 y Sea King Dragon desde 1.800 hasta 1.999 ATK.'],
+    ['Warrior','Pyro','Compara el ATK más alto de los dos materiales. Masaki the Legendary Swordsman (1.100 ATK) + Dragon Piper (200 ATK) da Flame Swordsman.'],
+    ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK, Kairyu-shin desde 1.600 hasta 1.799 y revisa Sea King Dragon para las parejas concretas con tortugas.'],
   ];
   function renderFusions() {
     $('view').innerHTML = `<h2>Fusiones fáciles y comunes</h2>
-      <p class="hint">Elige una familia para ver con qué combinarla. La lista común muestra resultados con al menos 12 pares válidos y prioriza ejemplos con buenos drops en los primeros duelos.</p>
+      <p class="hint">Elige una familia para ver con qué combinarla. La lista común muestra resultados con al menos 12 pares válidos y prioriza ejemplos con buenos drops en los primeros duelos. Las condiciones de ATK corresponden a reglas generales. Comprueba las excepciones en los pares exactos.</p>
       <div class="controls"><label>Familia del material<select id="family">${options(familyOptions,state.family)}</select></label>
       <label class="toggle"><input id="showRare" type="checkbox" ${state.showRare?'checked':''}> Incluir combinaciones poco comunes</label></div>
       <div id="family-results" class="stack"></div>
@@ -207,10 +237,12 @@ async function start() {
     const family = state.family;
     for (const [a,b,result] of data.fusions) {
       const first = byId.get(a), second = byId.get(b);
-      const partners = new Set([
-        ...(inFamily(first,family) ? familyTags(second) : []),
-        ...(inFamily(second,family) ? familyTags(first) : []),
-      ]);
+      const partners = new Set();
+      for (const [material, other] of [[first,second],[second,first]]) {
+        for (const partner of [other.type,'Female']) {
+          if (matchesRecipe(material,other,family,partner,result)) partners.add(partner);
+        }
+      }
       const odds = [earlyDrop.get(a) ?? 0, earlyDrop.get(b) ?? 0];
       const score = Math.min(...odds) * 10000 + Math.max(...odds);
       for (const partner of partners) {
@@ -219,7 +251,9 @@ async function start() {
         if (!results.has(result)) results.set(result,{result, pairs:0, example:[a,b], score:-1});
         const row = results.get(result);
         row.pairs++;
-        if (score > row.score) Object.assign(row,{example:[a,b],score});
+        const exampleScore = attackRule(family,partner,result) && result === 15 && a === 40 && b === 293
+          ? Infinity : score;
+        if (exampleScore > row.score) Object.assign(row,{example:[a,b],score:exampleScore});
       }
     }
     const groupsToShow = [...groups].map(([partner,results]) => [
@@ -234,6 +268,7 @@ async function start() {
       ${rows.map(({result,pairs,example:[a,b]})=>`<div class="suggestion">
         <div>${cardLink(result)} <span class="stats">${stats(byId.get(result))}</span>
         <small> · ${pairs} ${pairs===1?'par válido':'pares válidos'}</small>
+        ${attackRule(family,partner,result) ? `<div class="fusion-condition">${attackRule(family,partner,result)}</div>` : ''}
         <div class="hint">Ejemplo · ${cardLink(a)} + ${cardLink(b)}</div></div>
         <button data-order="${a},${b}">Probar ejemplo</button>
       </div>`).join('')}
@@ -246,7 +281,8 @@ async function start() {
     const groups = new Map();
     for (const [a,b,result] of data.fusions) {
       const first = byId.get(a), second = byId.get(b);
-      if (!((inFamily(first,state.a) && inFamily(second,state.b)) || (inFamily(first,state.b) && inFamily(second,state.a)))) continue;
+      if (!matchesRecipe(first,second,state.a,state.b,result)
+        && !matchesRecipe(second,first,state.a,state.b,result)) continue;
       const attack = first.atk == null && second.atk == null ? null : Math.max(first.atk ?? 0,second.atk ?? 0);
       if (attack == null ? Number.isFinite(min) || Number.isFinite(max) : attack < min || attack > max) continue;
       if (!groups.has(result)) groups.set(result, []);
@@ -256,7 +292,9 @@ async function start() {
     const groupHtml = [...groups].sort((a,b)=>b[1].length-a[1].length).map(([id,rows]) => {
       const atk = rows.map(row=>row[2]).filter(value=>value!=null);
       const observed = atk.length ? ` · ATK observado ${Math.min(...atk)}–${Math.max(...atk)}` : '';
-      return `<details class="group" data-pairs="${id}"><summary>${escape(byId.get(id).name)} · ${rows.length} pares${observed}</summary><div class="pair-list"></div></details>`;
+      const condition = attackRule(state.a,state.b,id);
+      return `<div class="panel"><details data-pairs="${id}"><summary>${escape(byId.get(id).name)} · ${rows.length} pares${observed}</summary><div class="pair-list"></div></details>
+        ${condition ? `<p class="fusion-condition">${condition}</p>` : ''}</div>`;
     });
     $('results').innerHTML = (guide ? `<p class="hint">${guide[2]}</p>` : '')
       + (min > max ? '<p>El ATK mínimo supera al máximo.</p>' : (groupHtml.join('') || '<p>Sin fusiones para estos tipos y valores de ATK.</p>'));
