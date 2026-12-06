@@ -1,5 +1,5 @@
 const PREFIX = 'fm-companion-';
-const VERSION = PREFIX + 'v2';
+const VERSION = PREFIX + 'v3';
 const ART_CACHE = PREFIX + 'art';
 const FILES = ['./', './index.html', './style.css', './app.js', './engine.js',
   './data.json', './art.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];

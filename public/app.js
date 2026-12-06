@@ -17,7 +17,7 @@ const types = {
 };
 const ranks = ['S/A-POW', 'B/C/D', 'S/A-TEC'];
 const state = {q:'', type:'', page:1, dq:'', duelist:'', rank:'', owned:'', cq:'',
-  a:'Dragon', b:'Thunder', min:'', max:'', pick:'', hand:[], glitches:false};
+  a:'Dragon', b:'Thunder', min:'', max:'', family:'Dragon', showRare:false, pick:'', hand:[], glitches:false};
 const storageKey = 'fm-companion.collection.v1';
 let collection = {};
 try { collection = JSON.parse(localStorage.getItem(storageKey)) ?? {}; } catch {}
@@ -75,6 +75,20 @@ async function start() {
     (blank ? `<option value="">${blank}</option>` : '') + values.map(([value, label]) =>
       `<option value="${escape(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escape(label)}</option>`).join('');
   const typeOptions = Object.entries(types).sort(([,a],[,b]) => a.localeCompare(b,'es'));
+  const female = new Set();
+  const earlyDrop = new Map();
+  for (const [a,b,result] of data.fusions) {
+    if (result !== 531) continue;
+    if (byId.get(a).type === 'Rock') female.add(b);
+    if (byId.get(b).type === 'Rock') female.add(a);
+  }
+  for (const {who,id,weight} of drops) {
+    if (who <= 7) earlyDrop.set(id, Math.max(earlyDrop.get(id) ?? 0, weight));
+  }
+  const familyOptions = [['Female','Mujer'], ...typeOptions];
+  const familyName = key => key === 'Female' ? 'Mujer' : types[key];
+  const inFamily = (card, key) => key === 'Female' ? female.has(card.id) : card.type === key;
+  const familyTags = card => female.has(card.id) ? [card.type,'Female'] : [card.type];
   const currentPage = () => {
     const hash = location.hash.slice(1);
     return ['cartas','drops','fusiones','calcular','coleccion'].includes(hash) ? hash : 'cartas';
@@ -163,21 +177,68 @@ async function start() {
     if (!cardDialog.open) cardDialog.showModal();
   }
   const common = [
+    ['Rock','Female','Roca + Mujer puede dar Mystical Sand (2.100 ATK / 1.700 DEF). Ejemplo: Ancient Jar + Mystical Elf. El filtro Mujer reúne las cartas que pueden formar Mystical Sand con alguna Roca.'],
+    ['Beast','Warrior','Busca Tiger Axe con materiales de ATK bajo. Algunas guerreras también pueden formar Nekogal #2.'],
     ['Dragon','Thunder','Si ambos materiales tienen menos de 1.600 ATK, busca Thunder Dragon. Si alguno tiene 1.600 ATK o más y ambos tienen menos de 2.800, busca Twin-headed Thunder Dragon.'],
     ['Dragon','Rock','La regla habitual da Stone D. cuando ambos materiales tienen menos de 2.000 ATK.'],
     ['Dragon','Plant','La regla habitual da B. Dragon Jungle King cuando ambos materiales tienen menos de 2.100 ATK.'],
-    ['Warrior','Pyro','Busca Charubin the Fire Knight por debajo de 1.100 ATK Flame Swordsman desde 1.100 hasta 1.799 y Vermillion Sparrow desde 1.800 hasta 1.899 ATK.'],
+    ['Warrior','Pyro','Busca Charubin the Fire Knight por debajo de 1.100 ATK, Flame Swordsman desde 1.100 hasta 1.799 y Vermillion Sparrow desde 1.800 hasta 1.899 ATK.'],
     ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK, Kairyu-shin desde 1.600 hasta 1.799 y Sea King Dragon desde 1.800 hasta 1.999 ATK.'],
   ];
   function renderFusions() {
-    $('view').innerHTML = `<h2>Fusiones por tipo y ATK</h2><p class="hint">El filtro de ATK se aplica al material más fuerte. Las reglas generales tienen excepciones por carta. Consulta los pares exactos de cada resultado.</p>
-      <div class="actions">${common.map(([a,b])=>`<button data-recipe="${a}|${b}">${types[a]} + ${types[b]}</button>`).join('')}</div>
-      <div class="controls"><label>Tipo 1<select id="a">${options(typeOptions,state.a)}</select></label>
-      <label>Tipo 2<select id="b">${options(typeOptions,state.b)}</select></label>
+    $('view').innerHTML = `<h2>Fusiones fáciles y comunes</h2>
+      <p class="hint">Elige una familia para ver con qué combinarla. La lista común muestra resultados con al menos 12 pares válidos y prioriza ejemplos con buenos drops en los primeros duelos.</p>
+      <div class="controls"><label>Familia del material<select id="family">${options(familyOptions,state.family)}</select></label>
+      <label class="toggle"><input id="showRare" type="checkbox" ${state.showRare?'checked':''}> Incluir combinaciones poco comunes</label></div>
+      <div id="family-results" class="stack"></div>
+      <h2 id="fusion-filters">Buscar pares exactos</h2>
+      <p class="hint">El filtro de ATK se aplica al material más fuerte. Los pares exactos muestran qué cartas funcionan, incluidas las excepciones.</p>
+      <div class="actions">${common.map(([a,b])=>`<button data-recipe="${a}|${b}">${familyName(a)} + ${familyName(b)}</button>`).join('')}</div>
+      <div class="controls"><label>Material 1<select id="a">${options(familyOptions,state.a)}</select></label>
+      <label>Material 2<select id="b">${options(familyOptions,state.b)}</select></label>
       <label>ATK mínimo<input type="number" min="0" id="min" value="${escape(state.min)}" placeholder="Sin mínimo"></label>
       <label>ATK máximo<input type="number" min="0" id="max" value="${escape(state.max)}" placeholder="Sin máximo"></label></div>
       <div id="results" class="stack"></div>`;
+    updateFamilyGuide();
     updateFusions();
+  }
+  function updateFamilyGuide() {
+    const groups = new Map();
+    const family = state.family;
+    for (const [a,b,result] of data.fusions) {
+      const first = byId.get(a), second = byId.get(b);
+      const partners = new Set([
+        ...(inFamily(first,family) ? familyTags(second) : []),
+        ...(inFamily(second,family) ? familyTags(first) : []),
+      ]);
+      const odds = [earlyDrop.get(a) ?? 0, earlyDrop.get(b) ?? 0];
+      const score = Math.min(...odds) * 10000 + Math.max(...odds);
+      for (const partner of partners) {
+        if (!groups.has(partner)) groups.set(partner, new Map());
+        const results = groups.get(partner);
+        if (!results.has(result)) results.set(result,{result, pairs:0, example:[a,b], score:-1});
+        const row = results.get(result);
+        row.pairs++;
+        if (score > row.score) Object.assign(row,{example:[a,b],score});
+      }
+    }
+    const groupsToShow = [...groups].map(([partner,results]) => [
+      partner, [...results.values()].filter(row => state.showRare || row.pairs >= 12)
+        .sort((a,b) => b.pairs-a.pairs || a.result-b.result),
+    ]).filter(([,rows]) => rows.length).sort(([a,rowsA],[b,rowsB]) => {
+      if (family === 'Female' && (a === 'Rock' || b === 'Rock')) return a === 'Rock' ? -1 : 1;
+      return rowsB[0].pairs-rowsA[0].pairs || familyName(a).localeCompare(familyName(b),'es');
+    });
+    $('family-results').innerHTML = groupsToShow.map(([partner,rows],i) => `<details class="group" ${i===0?'open':''}>
+      <summary>${familyName(family)} + ${familyName(partner)} · ${rows.length} ${rows.length===1?'resultado':'resultados'}</summary>
+      ${rows.map(({result,pairs,example:[a,b]})=>`<div class="suggestion">
+        <div>${cardLink(result)} <span class="stats">${stats(byId.get(result))}</span>
+        <small> · ${pairs} ${pairs===1?'par válido':'pares válidos'}</small>
+        <div class="hint">Ejemplo · ${cardLink(a)} + ${cardLink(b)}</div></div>
+        <button data-order="${a},${b}">Probar ejemplo</button>
+      </div>`).join('')}
+      <button class="family-pairs" data-recipe="${family}|${partner}" data-scroll-fusion>Ver pares exactos</button>
+      </details>`).join('') || '<p>Sin resultados comunes para esta familia. Activa las combinaciones poco comunes para ver los demás pares.</p>';
   }
   function updateFusions() {
     const min = state.min === '' ? -Infinity : Number(state.min);
@@ -185,7 +246,7 @@ async function start() {
     const groups = new Map();
     for (const [a,b,result] of data.fusions) {
       const first = byId.get(a), second = byId.get(b);
-      if (!((first.type===state.a && second.type===state.b) || (first.type===state.b && second.type===state.a))) continue;
+      if (!((inFamily(first,state.a) && inFamily(second,state.b)) || (inFamily(first,state.b) && inFamily(second,state.a)))) continue;
       const attack = first.atk == null && second.atk == null ? null : Math.max(first.atk ?? 0,second.atk ?? 0);
       if (attack == null ? Number.isFinite(min) || Number.isFinite(max) : attack < min || attack > max) continue;
       if (!groups.has(result)) groups.set(result, []);
@@ -300,6 +361,7 @@ async function start() {
     state[el.id] = el.type==='checkbox' ? el.checked : el.value;
     state.page=1;
     if (el.id==='pick') updatePicks();
+    else if (el.id==='family' || el.id==='showRare') updateFamilyGuide();
     else refreshResults();
   });
   document.addEventListener('click',event=>{
@@ -343,6 +405,7 @@ async function start() {
       [state.a,state.b] = d.recipe.split('|');
       state.min = state.max = '';
       renderFusions();
+      if ('scrollFusion' in d) $('fusion-filters').scrollIntoView({block:'start'});
     }
     if ((d.add || d.calc) && state.hand.length < 5) {
       state.hand.push(+(d.add || d.calc));
@@ -357,8 +420,13 @@ async function start() {
     }
     if (d.order) {
       state.hand = d.order.split(',').map(Number);
-      updateCalculator();
-      $('hand').querySelector('.combo-result')?.scrollIntoView({block:'nearest'});
+      if (currentPage() !== 'calcular') {
+        state.pick = '';
+        location.hash = 'calcular';
+      } else {
+        updateCalculator();
+        $('hand').querySelector('.combo-result')?.scrollIntoView({block:'nearest'});
+      }
     }
     if (d.remove !== undefined) {
       state.hand.splice(+d.remove,1);

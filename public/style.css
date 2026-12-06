@@ -79,3 +79,6 @@ button:disabled{opacity:.48;cursor:default}
 .suggestion{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center;padding:.55rem 0;border-bottom:1px solid var(--stroke)}
 .suggestion p{margin:0}
 .suggestion button:not(.card-link){margin-left:auto}
+
+#fusion-filters{margin-top:1.6rem}
+.family-pairs{margin-top:.7rem}
