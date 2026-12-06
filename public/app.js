@@ -1,0 +1,335 @@
+import { chain, bestOrders, fusionIndex } from './engine.js';
+
+const $ = id => document.getElementById(id);
+const escape = value => String(value).replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[ch]);
+const num = new Intl.NumberFormat('es-VE');
+const pct = new Intl.NumberFormat('es-VE', { style: 'percent', maximumFractionDigits: 4 });
+const normalize = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+const idText = id => String(id).padStart(3, '0');
+const types = {
+  Aqua:'Acuático', Beast:'Bestia', 'Beast-Warrior':'Guerrero bestia', Dinosaur:'Dinosaurio',
+  Dragon:'Dragón', Fairy:'Hada', Fiend:'Demonio', Fish:'Pez', Insect:'Insecto', Machine:'Máquina',
+  Plant:'Planta', Pyro:'Piro', Reptile:'Reptil', Rock:'Roca', 'Sea Serpent':'Serpiente marina',
+  Spellcaster:'Lanzador de conjuros', Thunder:'Trueno', Warrior:'Guerrero', 'Winged Beast':'Bestia alada',
+  Zombie:'Zombi', Equip:'Equipo', Magic:'Magia', Ritual:'Ritual', Trap:'Trampa',
+};
+const ranks = ['S/A-POW', 'B/C/D', 'S/A-TEC'];
+const state = {q:'', type:'', page:1, dq:'', duelist:'', rank:'', owned:'', cq:'',
+  a:'Dragon', b:'Thunder', min:'', max:'', pick:'', hand:[], glitches:false};
+const storageKey = 'fm-companion.collection.v1';
+let collection = {};
+try { collection = JSON.parse(localStorage.getItem(storageKey)) ?? {}; } catch {}
+const cardDialog = $('card-dialog');
+let activeCard;
+let installPrompt;
+let offlineReady = false;
+addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+  $('install').hidden = false;
+});
+$('install').onclick = async () => {
+  if (installPrompt) await installPrompt.prompt();
+  installPrompt = undefined;
+  $('install').hidden = true;
+};
+function connection() {
+  $('connection').textContent = navigator.onLine ? (offlineReady ? 'Lista sin conexión' : '') : 'Sin conexión';
+}
+addEventListener('online', connection);
+addEventListener('offline', connection);
+connection();
+
+async function start() {
+  const response = await fetch('./data.json');
+  if (!response.ok) throw new Error('No se pudo cargar la base');
+  const data = await response.json();
+  const cards = data.cards.map(([id, name, type, atk, def, code, cost, level]) => ({
+    id, name, type, atk, def, code, cost, level,
+    search: normalize([idText(id), name, code, types[type], type].join(' ')),
+  }));
+  const byId = new Map(cards.map(card => [card.id, card]));
+  const duelists = new Map(data.duelists);
+  const completeIndex = fusionIndex([...data.fusions, ...data.glitches]);
+  const regularIndex = fusionIndex(data.fusions);
+  const byCard = new Map(cards.map(card => [card.id, []]));
+  const partners = new Map(cards.map(card => [card.id, []]));
+  const drops = data.drops.map(([who, rank, id, weight]) => ({who, rank, id, weight}))
+    .sort((a,b) => b.weight - a.weight || a.who - b.who || a.rank - b.rank);
+  for (const drop of drops) byCard.get(drop.id).push(drop);
+  for (const [a,b,result] of data.fusions) {
+    partners.get(a).push([b,result]);
+    if (a !== b) partners.get(b).push([a,result]);
+  }
+  const matches = (card, query) => normalize(query).split(/\s+/).every(term => card.search.includes(term.replace(/^#/, '')));
+  const cardLink = id => `<button class="card-link" data-card="${id}">${escape(byId.get(id).name)}</button>`;
+  const options = (values, selected, blank) =>
+    (blank ? `<option value="">${blank}</option>` : '') + values.map(([value, label]) =>
+      `<option value="${escape(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escape(label)}</option>`).join('');
+  const typeOptions = Object.entries(types).sort(([,a],[,b]) => a.localeCompare(b,'es'));
+  const currentPage = () => {
+    const hash = location.hash.slice(1);
+    return ['cartas','drops','fusiones','calcular','coleccion'].includes(hash) ? hash : 'cartas';
+  };
+  const count = id => Number.isSafeInteger(collection[id]) && collection[id] > 0 ? collection[id] : 0;
+  function qty(id) {
+    const name = escape(byId.get(id).name);
+    return `<span class="qty"><button data-qty="-1" data-id="${id}" aria-label="Quitar copia de ${name}" ${count(id) ? '' : 'disabled'}>−</button><output>${count(id)}</output><button data-qty="1" data-id="${id}" aria-label="Añadir copia de ${name}">+</button></span>`;
+  }
+  function tile(card) {
+    return `<article class="tile"><span class="meta">#${idText(card.id)} · ${types[card.type]}</span>
+      ${cardLink(card.id)}
+      <small>${card.atk == null ? '' : `ATK ${card.atk} · DEF ${card.def} · `}${card.code ?? 'Sin código'}</small>
+      <div class="line"><small>${card.cost == null ? 'Sin canje' : `★ ${num.format(card.cost)}`}</small>${qty(card.id)}</div></article>`;
+  }
+  const query = (id, label, placeholder) => `<label>${label}<input id="${id}" type="search" value="${escape(state[id])}" placeholder="${placeholder}" autocomplete="off"></label>`;
+  function renderCards(ownedOnly) {
+    $('view').innerHTML = `<h2>${ownedOnly ? 'Mi colección' : 'Cartas'}</h2>
+      <div class="controls">${query('q','Buscar carta','Nombre, número o código')}
+      <label>Tipo<select id="type">${options(typeOptions,state.type,'Todos los tipos')}</select></label>
+      ${ownedOnly ? `<label>Estado<select id="owned">${options([['missing','Me faltan'],['all','Todas las cartas']],state.owned,'Tengo')}</select></label>` : ''}</div>
+      <div id="results"></div>`;
+    updateCards(ownedOnly);
+  }
+  function updateCards(ownedOnly) {
+    const found = cards.filter(c => matches(c,state.q) && (!state.type || c.type === state.type)
+      && (!ownedOnly || state.owned === 'all' || (state.owned === 'missing' ? !count(c.id) : count(c.id))));
+    const total = Math.max(1, Math.ceil(found.length/36));
+    state.page = Math.min(state.page,total);
+    const list = found.slice((state.page-1)*36,state.page*36);
+    const tracked = cards.filter(c => count(c.id));
+    $('results').innerHTML = `<p class="hint" role="status">${ownedOnly
+      ? `${tracked.length} de 722 cartas distintas · ${num.format(tracked.reduce((n,c)=>n+count(c.id),0))} copias guardadas en este dispositivo · `
+      : ''}${num.format(found.length)} ${found.length === 1 ? 'resultado' : 'resultados'}</p>
+      ${found.length ? `<div class="grid">${list.map(tile).join('')}</div>` : '<p>Sin cartas para estos filtros.</p>'}
+      ${total > 1 ? `<div class="actions pager"><button data-page="-1" ${state.page===1?'disabled':''}>Anterior</button>
+      <span>Página ${state.page} de ${total}</span><button data-page="1" ${state.page===total?'disabled':''}>Siguiente</button></div>` : ''}`;
+  }
+  function dropTable(list, showCard) {
+    if (!list.length) return '<p>Sin premios registrados para esta búsqueda.</p>';
+    return `<div class="table"><table><thead><tr>${showCard?'<th>Carta</th>':''}<th>Duelista</th><th>Rango</th><th>Probabilidad</th></tr></thead>
+    <tbody>${list.map(({who,rank,id,weight}) => `<tr>${showCard?`<td>${cardLink(id)}</td>`:''}<td>${escape(duelists.get(who))}</td><td><span class="rank">${ranks[rank]}</span></td>
+      <td>${pct.format(weight/2048)} <small>(${weight}/2048)</small></td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function renderDrops() {
+    $('view').innerHTML = `<h2>Premios por duelo</h2><p class="hint">Probabilidad por victoria para el rango seleccionado.</p>
+      <div class="controls">${query('dq','Carta','Nombre, número o código')}
+      <label>Duelista<select id="duelist">${options([...duelists],state.duelist,'Todos los duelistas')}</select></label>
+      <label>Rango<select id="rank">${options(ranks.map((r,i)=>[i,r]),state.rank,'Todos los rangos')}</select></label></div><div id="results"></div>`;
+    updateDrops();
+  }
+  function updateDrops() {
+    const found = drops.filter(d => (!state.duelist || +state.duelist===d.who)
+      && (state.rank === '' || +state.rank===d.rank) && matches(byId.get(d.id),state.dq));
+    const total = Math.max(1,Math.ceil(found.length/60));
+    state.page = Math.min(total,state.page);
+    $('results').innerHTML = `<p class="hint" role="status">${num.format(found.length)} premios</p>
+      ${dropTable(found.slice((state.page-1)*60,state.page*60),true)}
+      ${total > 1 ? `<div class="actions pager"><button data-page="-1" ${state.page===1?'disabled':''}>Anterior</button>
+      <span>Página ${state.page} de ${total}</span><button data-page="1" ${state.page===total?'disabled':''}>Siguiente</button></div>` : ''}`;
+  }
+  function showCard(id) {
+    const c = byId.get(id);
+    activeCard = id;
+    const fusionRows = [...partners.get(id)].sort((a,b)=>(byId.get(b[1]).atk??0)-(byId.get(a[1]).atk??0));
+    $('card-body').innerHTML = `<button class="close" data-close aria-label="Cerrar ficha">×</button>
+      <p class="meta">#${idText(id)} · ${types[c.type]}</p><h2 id="card-title">${escape(c.name)}</h2>
+      <p>${c.atk == null ? '' : `ATK ${c.atk} · DEF ${c.def} · Nivel ${c.level}<br>`}
+      Código ${c.code ? `<strong>${c.code}</strong>` : 'no disponible'} · ${c.cost == null ? 'Sin canje' : `★ ${num.format(c.cost)}`}</p>
+      <div class="actions">${qty(id)}<button data-calc="${id}" ${state.hand.length>=5?'disabled':''}>Añadir a calculadora</button></div>
+      <div class="stack"><details class="group" open><summary>Drops (${byCard.get(id).length})</summary>${dropTable(byCard.get(id),false)}</details>
+      <details class="group"><summary>Fusiones como material (${fusionRows.length})</summary>
+      ${fusionRows.length ? `<div class="table"><table><thead><tr><th>Material</th><th>Resultado</th></tr></thead><tbody>
+      ${fusionRows.map(([a,b])=>`<tr><td>${cardLink(a)}</td><td>${cardLink(b)}</td></tr>`).join('')}</tbody></table></div>` : '<p>Sin fusiones registradas.</p>'}</details></div>`;
+    if (!cardDialog.open) cardDialog.showModal();
+  }
+  const common = [
+    ['Dragon','Thunder','Si ambos materiales tienen menos de 1.600 ATK, busca Thunder Dragon. Si alguno tiene 1.600 ATK o más y ambos tienen menos de 2.800, busca Twin-headed Thunder Dragon.'],
+    ['Dragon','Rock','La regla habitual da Stone D. cuando ambos materiales tienen menos de 2.000 ATK.'],
+    ['Dragon','Plant','La regla habitual da B. Dragon Jungle King cuando ambos materiales tienen menos de 2.100 ATK.'],
+    ['Warrior','Pyro','Busca Charubin the Fire Knight por debajo de 1.100 ATK Flame Swordsman desde 1.100 hasta 1.799 y Vermillion Sparrow desde 1.800 hasta 1.899 ATK.'],
+    ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK, Kairyu-shin desde 1.600 hasta 1.799 y Sea King Dragon desde 1.800 hasta 1.999 ATK.'],
+  ];
+  function renderFusions() {
+    $('view').innerHTML = `<h2>Fusiones por tipo y ATK</h2><p class="hint">El filtro de ATK se aplica al material más fuerte. Las reglas generales tienen excepciones por carta. Consulta los pares exactos de cada resultado.</p>
+      <div class="actions">${common.map(([a,b])=>`<button data-recipe="${a}|${b}">${types[a]} + ${types[b]}</button>`).join('')}</div>
+      <div class="controls"><label>Tipo 1<select id="a">${options(typeOptions,state.a)}</select></label>
+      <label>Tipo 2<select id="b">${options(typeOptions,state.b)}</select></label>
+      <label>ATK mínimo<input type="number" min="0" id="min" value="${escape(state.min)}" placeholder="Sin mínimo"></label>
+      <label>ATK máximo<input type="number" min="0" id="max" value="${escape(state.max)}" placeholder="Sin máximo"></label></div>
+      <div id="results" class="stack"></div>`;
+    updateFusions();
+  }
+  function updateFusions() {
+    const min = state.min === '' ? -Infinity : Number(state.min);
+    const max = state.max === '' ? Infinity : Number(state.max);
+    const groups = new Map();
+    for (const [a,b,result] of data.fusions) {
+      const first = byId.get(a), second = byId.get(b);
+      if (!((first.type===state.a && second.type===state.b) || (first.type===state.b && second.type===state.a))) continue;
+      const attack = first.atk == null && second.atk == null ? null : Math.max(first.atk ?? 0,second.atk ?? 0);
+      if (attack == null ? Number.isFinite(min) || Number.isFinite(max) : attack < min || attack > max) continue;
+      if (!groups.has(result)) groups.set(result, []);
+      groups.get(result).push([a,b,attack]);
+    }
+    const guide = common.find(([a,b]) => (a===state.a && b===state.b)||(a===state.b && b===state.a));
+    const groupHtml = [...groups].sort((a,b)=>b[1].length-a[1].length).map(([id,rows]) => {
+      const atk = rows.map(row=>row[2]).filter(value=>value!=null);
+      const observed = atk.length ? ` · ATK observado ${Math.min(...atk)}–${Math.max(...atk)}` : '';
+      return `<details class="group" data-pairs="${id}"><summary>${escape(byId.get(id).name)} · ${rows.length} pares${observed}</summary><div class="pair-list"></div></details>`;
+    });
+    $('results').innerHTML = (guide ? `<p class="hint">${guide[2]}</p>` : '')
+      + (min > max ? '<p>El ATK mínimo supera al máximo.</p>' : (groupHtml.join('') || '<p>Sin fusiones para estos tipos y valores de ATK.</p>'));
+    for (const detail of $('results').querySelectorAll('[data-pairs]')) {
+      detail.addEventListener('toggle', () => {
+        const list = detail.querySelector('.pair-list');
+        if (!detail.open || list.hasChildNodes()) return;
+        const rows = groups.get(+detail.dataset.pairs);
+        list.innerHTML = `<div class="table"><table><thead><tr><th>Material 1</th><th>Material 2</th><th>ATK mayor</th></tr></thead><tbody>
+          ${rows.map(([a,b,atk])=>`<tr><td>${cardLink(a)}</td><td>${cardLink(b)}</td><td>${atk ?? '—'}</td></tr>`).join('')}</tbody></table></div>`;
+      });
+    }
+  }
+  function renderCalculator() {
+    $('view').innerHTML = `<h2>Calculadora de fusiones</h2>
+      <p class="hint">Elige de 2 a 5 cartas y ordénalas como en el juego. Si un par falla, la segunda carta pasa al siguiente intento. La calculadora simula fusiones de cartas. Los rituales y efectos de equipamiento quedan fuera de la simulación.</p>
+      <div class="controls">${query('pick','Añadir material','Nombre, número o código')}</div><div id="picks" class="pick"></div>
+      <div id="hand" class="stack"></div>`;
+    updateCalculator();
+  }
+  function updatePicks() {
+    const found = state.pick ? cards.filter(c=>matches(c,state.pick)).slice(0,8) : [];
+    $('picks').innerHTML = state.hand.length>=5 ? '<p class="hint">Llegaste al límite de cinco cartas.</p>'
+      : found.map(c=>`<button data-add="${c.id}">#${idText(c.id)} · ${escape(c.name)}${c.atk==null?'':` · ATK ${c.atk}`}</button>`).join('')
+      || (state.pick ? '<p>Sin resultados.</p>' : '');
+  }
+  function updateCalculator() {
+    updatePicks();
+    const hand = state.hand;
+    const index = state.glitches ? completeIndex : regularIndex;
+    const trace = hand.length >= 2 ? chain(hand,index) : null;
+    const suggestions = trace ? bestOrders(hand,index,id=>byId.get(id).atk??-1) : [];
+    $('hand').innerHTML = `<div class="panel stack"><strong>Materiales elegidos (${hand.length}/5)</strong>
+      ${hand.map((id,i)=>`<div class="order"><span>${i+1}. ${cardLink(id)}</span>
+      <button data-move="-1" data-at="${i}" aria-label="Subir carta ${i+1}" ${i===0?'disabled':''}>↑</button>
+      <button data-move="1" data-at="${i}" aria-label="Bajar carta ${i+1}" ${i===hand.length-1?'disabled':''}>↓</button>
+      <button data-remove="${i}" aria-label="Quitar carta ${i+1}">×</button></div>`).join('')}
+      <label class="toggle"><input id="glitches" type="checkbox" ${state.glitches?'checked':''}> Incluir las 15 fusiones por fallo del juego</label></div>
+      ${trace ? `<div class="panel"><h3>Resultado del orden elegido</h3><ol class="steps">
+      ${trace.steps.map(s=>`<li>${cardLink(s.first)} + ${cardLink(s.second)} → ${s.fused?cardLink(s.result):`Sin fusión. Sigue ${cardLink(s.result)}.`}</li>`).join('')}</ol>
+      <p class="result">Carta final · ${cardLink(trace.result)}</p></div>
+      <details class="group"><summary>Resultados con otros órdenes (${suggestions.length})</summary>
+      ${suggestions.length ? suggestions.map(s=>`<p>${cardLink(s.result)} · ${s.successes} fusiones<br>
+      <small>${s.order.map(id=>escape(byId.get(id).name)).join(' → ')}</small></p>`).join('') : '<p>Ningún orden produce una fusión.</p>'}</details>`
+      : '<p class="hint">Añade al menos dos cartas para calcular.</p>'}`;
+  }
+  function render() {
+    const page = currentPage();
+    document.querySelectorAll('nav a').forEach(link => {
+      if (link.hash === '#' + page) link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    });
+    if (page === 'drops') renderDrops();
+    else if (page === 'fusiones') renderFusions();
+    else if (page === 'calcular') renderCalculator();
+    else renderCards(page === 'coleccion');
+  }
+  function refreshResults() {
+    const page = currentPage();
+    if (page==='drops') updateDrops();
+    else if (page==='fusiones') updateFusions();
+    else if (page==='calcular') updateCalculator();
+    else updateCards(page==='coleccion');
+  }
+  addEventListener('hashchange',()=>{ state.page=1; render(); });
+  $('view').addEventListener('input',event=>{
+    const el = event.target;
+    if (!(el.id in state)) return;
+    state[el.id] = el.type==='checkbox' ? el.checked : el.value;
+    state.page=1;
+    if (el.id==='pick') updatePicks();
+    else refreshResults();
+  });
+  document.addEventListener('click',event=>{
+    const button = event.target.closest('button');
+    if (!button) return;
+    const d = button.dataset;
+    if (d.card) showCard(+d.card);
+    if ('close' in d) cardDialog.close();
+    if (d.qty) {
+      const id = +d.id;
+      const next = Math.max(0,count(id)+Number(d.qty));
+      const updated = {...collection};
+      if (next) updated[id]=next;
+      else delete updated[id];
+      try {
+        localStorage.setItem(storageKey,JSON.stringify(updated));
+      } catch {
+        $('connection').textContent = 'No se pudo guardar la colección';
+        return;
+      }
+      collection = updated;
+      if (cardDialog.open) {
+        const currentQty = $('card-body').querySelector('.qty');
+        currentQty.outerHTML = qty(activeCard);
+        $('card-body').querySelector(`[data-qty="${d.qty}"]:not(:disabled)`)?.focus();
+      }
+      if (['cartas','coleccion'].includes(currentPage())) {
+        refreshResults();
+        if (!cardDialog.open) {
+          ($('view').querySelector(`[data-id="${id}"][data-qty="${d.qty}"]:not(:disabled)`)
+            ?? $('view').querySelector('#q'))?.focus();
+        }
+      }
+    }
+    if (d.page) {
+      state.page += Number(d.page);
+      refreshResults();
+      $('view').scrollIntoView({block:'start'});
+    }
+    if (d.recipe) {
+      [state.a,state.b] = d.recipe.split('|');
+      state.min = state.max = '';
+      renderFusions();
+    }
+    if ((d.add || d.calc) && state.hand.length < 5) {
+      state.hand.push(+(d.add || d.calc));
+      state.pick = '';
+      if (d.calc) cardDialog.close();
+      if (currentPage() !== 'calcular') location.hash = 'calcular';
+      else {
+        $('pick').value = '';
+        updateCalculator();
+        $('pick').focus();
+      }
+    }
+    if (d.remove !== undefined) {
+      state.hand.splice(+d.remove,1);
+      updateCalculator();
+    }
+    if (d.move) {
+      const at = +d.at, target = at + Number(d.move);
+      if (target < 0 || target >= state.hand.length) return;
+      [state.hand[target],state.hand[at]] = [state.hand[at],state.hand[target]];
+      updateCalculator();
+      $('hand').querySelector(`[data-at="${target}"][data-move="${d.move}"]:not(:disabled)`)?.focus();
+    }
+  });
+  render();
+  if ('serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('./sw.js');
+      await navigator.serviceWorker.ready;
+      offlineReady = true;
+      connection();
+    } catch {
+      $('connection').textContent = 'Modo offline no disponible';
+    }
+  }
+}
+start().catch(error => {
+  console.error(error);
+  $('view').textContent = 'No se pudo cargar la base. Recarga con conexión a internet.';
+});

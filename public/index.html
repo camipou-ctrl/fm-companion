@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#11101b">
+<meta name="description" content="Cartas, drops, fusiones y colección de Forbidden Memories para PS1.">
+<title>FM Companion</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<header><div class="wrap mast"><a class="brand" href="#cartas"><img src="./icon-192.png" alt="" width="42" height="42"><span>FM Companion</span></a><span id="connection" role="status"></span></div></header>
+<main class="wrap">
+<section class="hero"><p>FORBIDDEN MEMORIES · PS1</p><h1>FM Companion</h1><p class="intro">Encuentra cartas, planea tus fusiones y lleva tu colección.</p></section>
+<nav aria-label="Secciones">
+<a href="#cartas">Cartas</a><a href="#drops">Drops</a><a href="#fusiones">Fusiones</a><a href="#calcular">Calculadora</a><a href="#coleccion">Colección</a>
+</nav>
+<section id="view" aria-label="Contenido"><p role="status">Cargando la base de datos…</p></section>
+</main>
+<footer class="wrap">
+<details><summary>Fuentes y alcance</summary><p>Guía de fans para el juego original de PS1. Las probabilidades se calculan por victoria y rango, con los pesos de la tabla del juego sobre 2.048.</p><p><a href="https://github.com/sg4e/YGOFM-gamedata">YGOFM-gamedata</a> · <a href="https://fmcastellmods.com/en/guide/">FM Castell Mods</a> · <a href="https://datacrystal.tcrf.net/wiki/Yu-Gi-Oh%21_Forbidden_Memories/ROM_map">Data Crystal</a></p></details>
+<button id="install" hidden>Instalar aplicación</button>
+</footer>
+<dialog id="card-dialog" aria-labelledby="card-title"><div id="card-body"></div></dialog>
+</body>
+</html>

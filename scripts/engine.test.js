@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { bestOrders, chain, fusionIndex, pairKey } from '../public/engine.js';
+
+const data = JSON.parse(readFileSync(new URL('../public/data.json', import.meta.url)));
+const index = fusionIndex(data.fusions);
+
+test('audited catalogue and drops preserve their identifiers and weights', () => {
+  assert.deepEqual(data.cards.map(([id]) => id), Array.from({length:722},(_,i)=>i+1));
+  assert.equal(data.cards[16][5], '08124921');
+  assert.equal(data.duelists.length, 39);
+  assert.equal(data.audit.matchedDropPools, 117);
+  const pools = new Map();
+  for (const [duelist, rank, card, weight] of data.drops) {
+    assert.ok(card >= 1 && card <= 722);
+    const key = `${duelist}/${rank}`;
+    pools.set(key, (pools.get(key) ?? 0) + weight);
+  }
+  assert.equal(pools.size,117);
+  assert.ok([...pools.values()].every(total => total === 2048));
+});
+
+test('classic fusion, reset on failure, and five material limit', () => {
+  assert.equal(index.size,25131);
+  assert.equal(index.get(pairKey(4,425)),613);
+  assert.equal(chain([1,4,425],index).result,613);
+  assert.equal(chain([1,4,425],index).steps[0].fused,false);
+  assert.equal(chain([1,4,425,4,425],index).steps.length,4);
+  assert.throws(()=>chain([1,2,3,4,5,6],index),RangeError);
+  assert.ok(bestOrders([425,1,4],index,id=>data.cards[id-1][3]??0).some(result=>result.result===613));
+});
+
+test('optional glitch fusions remain separate', () => {
+  assert.equal(data.glitches.length,15);
+  assert.equal(index.has(pairKey(23,147)), false);
+  assert.equal(fusionIndex([...data.fusions,...data.glitches]).get(pairKey(23,147)),4);
+});
