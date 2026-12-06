@@ -1,3 +1,4 @@
+import { createFusionGroups } from '../public/fusion-groups.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -46,4 +47,17 @@ test('combo grading accounts for stat gains and discarded results', () => {
   assert.equal(assessCombo([1,4], chain([1,4],index), card).label, 'Mal combo');
   assert.equal(assessCombo([4,425,1], chain([4,425,1],index), card).tone, 'weak');
   assert.equal(assessCombo([301,4,425], chain([301,4,425],index), card).tone, 'situational');
+});
+
+test('fusion families use the recipe material groups and keep exact pairs intact', () => {
+  const cards = data.cards.map(([id,name,type]) => ({id,name,type}));
+  const {recipes} = createFusionGroups(cards,data.fusions);
+  for (const [a,b,result,expected] of [
+    [399,519,15,['Pyro','Warrior']],
+    [138,393,448,['Aqua','Dragon']],
+    [2,167,531,['Female','Rock']],
+  ]) {
+    assert.equal(index.get(pairKey(a,b)),result);
+    assert.deepEqual(recipes(cards[a-1],cards[b-1],result),[expected]);
+  }
 });

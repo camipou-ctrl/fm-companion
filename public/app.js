@@ -1,3 +1,4 @@
+import { createFusionGroups } from './fusion-groups.js';
 import { chain, bestOrders, fusionIndex, assessCombo } from './engine.js';
 
 const $ = id => document.getElementById(id);
@@ -17,7 +18,7 @@ const types = {
 };
 const ranks = ['S/A-POW', 'B/C/D', 'S/A-TEC'];
 const state = {q:'', type:'', page:1, dq:'', duelist:'', rank:'', owned:'', cq:'',
-  a:'Dragon', b:'Thunder', min:'', max:'', family:'Dragon', showRare:false, pick:'', hand:[], glitches:false};
+  a:'Dragon', b:'Thunder', min:'', max:'', family:'Dragon', showRare:false, printedTypes:false, pick:'', hand:[], glitches:false};
 const storageKey = 'fm-companion.collection.v1';
 let collection = {};
 try { collection = JSON.parse(localStorage.getItem(storageKey)) ?? {}; } catch {}
@@ -75,32 +76,15 @@ async function start() {
     (blank ? `<option value="">${blank}</option>` : '') + values.map(([value, label]) =>
       `<option value="${escape(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escape(label)}</option>`).join('');
   const typeOptions = Object.entries(types).sort(([,a],[,b]) => a.localeCompare(b,'es'));
-  const female = new Set();
   const earlyDrop = new Map();
-  for (const [a,b,result] of data.fusions) {
-    if (result !== 531) continue;
-    if (byId.get(a).type === 'Rock') female.add(b);
-    if (byId.get(b).type === 'Rock') female.add(a);
-  }
   for (const {who,id,weight} of drops) {
     if (who <= 7) earlyDrop.set(id, Math.max(earlyDrop.get(id) ?? 0, weight));
   }
-  const familyOptions = [['Female','Mujer'], ...typeOptions];
-  const familyName = key => key === 'Female' ? 'Mujer' : types[key];
-  const inFamily = (card, key) => key === 'Female' ? female.has(card.id) : card.type === key;
-  // Female is a material condition for these recipes, rather than an extra
-  // type on every fusion involving a card from the group.
-  const femaleResults = new Map([
-    ['Rock', new Set([531])], ['Beast', new Set([627])],
-    ['Fairy', new Set([582])], ['Plant', new Set([638])],
-    ['Fish', new Set([251,431,626])],
-  ]);
-  function matchesRecipe(first, second, family, partner, result) {
-    if (!inFamily(first,family) || !inFamily(second,partner)) return false;
-    if (family === 'Female') return femaleResults.get(partner)?.has(result) ?? false;
-    if (partner === 'Female') return femaleResults.get(family)?.has(result) ?? false;
-    return true;
-  }
+  const extraGroups = {Female:'Mujer', Turtle:'Tortuga', AngelWinged:'Alas de ángel'};
+  const familyOptions = [...Object.entries(extraGroups), ...typeOptions];
+  const familyName = key => extraGroups[key] ?? types[key];
+  const fusionGroups = createFusionGroups(cards, data.fusions);
+  const sameGroups = (a,b,c,d) => a===c && b===d || a===d && b===c;
   const attackRules = {
     'Pyro|Warrior': {
       133: 'Ambos materiales por debajo de 1.100 ATK.',
@@ -213,21 +197,22 @@ async function start() {
     ['Dragon','Rock','La regla habitual da Stone D. cuando ambos materiales tienen menos de 2.000 ATK.'],
     ['Dragon','Plant','La regla habitual da B. Dragon Jungle King cuando ambos materiales tienen menos de 2.100 ATK.'],
     ['Warrior','Pyro','Compara el ATK más alto de los dos materiales. Masaki the Legendary Swordsman (1.100 ATK) + Dragon Piper (200 ATK) da Flame Swordsman.'],
-    ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK, Kairyu-shin desde 1.600 hasta 1.799 y revisa Sea King Dragon para las parejas concretas con tortugas.'],
+    ['Dragon','Aqua','Busca Spike Seadra por debajo de 1.600 ATK y Kairyu-shin desde 1.600 hasta 1.799. Sea King Dragon está en Dragón + Tortuga.'],
   ];
   function renderFusions() {
     $('view').innerHTML = `<h2>Fusiones fáciles y comunes</h2>
-      <p class="hint">Elige una familia para ver con qué combinarla. La lista común muestra resultados con al menos 12 pares válidos y prioriza ejemplos con buenos drops en los primeros duelos. Las condiciones de ATK corresponden a reglas generales. Comprueba las excepciones en los pares exactos.</p>
+      <p class="hint">Elige una familia para ver con qué combinarla. La lista común muestra resultados con al menos 12 pares válidos y prioriza ejemplos con buenos drops en los primeros duelos. La familia de fusión puede diferir del tipo de la ficha. Fire Kraken cuenta como Piro y Dragon Statue como Dragón en las recetas que usan esos grupos. Las condiciones de ATK corresponden a reglas generales. Comprueba las excepciones en los pares exactos.</p>
       <div class="controls"><label>Familia del material<select id="family">${options(familyOptions,state.family)}</select></label>
       <label class="toggle"><input id="showRare" type="checkbox" ${state.showRare?'checked':''}> Incluir combinaciones poco comunes</label></div>
       <div id="family-results" class="stack"></div>
       <h2 id="fusion-filters">Buscar pares exactos</h2>
-      <p class="hint">El filtro de ATK se aplica al material más fuerte. Los pares exactos muestran qué cartas funcionan, incluidas las excepciones.</p>
+      <p class="hint">El filtro de ATK se aplica al material más fuerte. Usa grupos de fusión para consultar las reglas generales. El modo por tipo impreso también permite buscar pares específicos.</p>
       <div class="actions">${common.map(([a,b])=>`<button data-recipe="${a}|${b}">${familyName(a)} + ${familyName(b)}</button>`).join('')}</div>
       <div class="controls"><label>Material 1<select id="a">${options(familyOptions,state.a)}</select></label>
       <label>Material 2<select id="b">${options(familyOptions,state.b)}</select></label>
       <label>ATK mínimo<input type="number" min="0" id="min" value="${escape(state.min)}" placeholder="Sin mínimo"></label>
       <label>ATK máximo<input type="number" min="0" id="max" value="${escape(state.max)}" placeholder="Sin máximo"></label></div>
+      <div class="controls"><label class="toggle"><input id="printedTypes" type="checkbox" ${state.printedTypes?'checked':''}> Buscar por tipo impreso de ambas cartas</label></div>
       <div id="results" class="stack"></div>`;
     updateFamilyGuide();
     updateFusions();
@@ -238,10 +223,9 @@ async function start() {
     for (const [a,b,result] of data.fusions) {
       const first = byId.get(a), second = byId.get(b);
       const partners = new Set();
-      for (const [material, other] of [[first,second],[second,first]]) {
-        for (const partner of [other.type,'Female']) {
-          if (matchesRecipe(material,other,family,partner,result)) partners.add(partner);
-        }
+      for (const [left,right] of fusionGroups.recipes(first,second,result)) {
+        if (left === family) partners.add(right);
+        if (right === family) partners.add(left);
       }
       const odds = [earlyDrop.get(a) ?? 0, earlyDrop.get(b) ?? 0];
       const score = Math.min(...odds) * 10000 + Math.max(...odds);
@@ -281,18 +265,20 @@ async function start() {
     const groups = new Map();
     for (const [a,b,result] of data.fusions) {
       const first = byId.get(a), second = byId.get(b);
-      if (!matchesRecipe(first,second,state.a,state.b,result)
-        && !matchesRecipe(second,first,state.a,state.b,result)) continue;
+      const matches = state.printedTypes && !extraGroups[state.a] && !extraGroups[state.b]
+        ? sameGroups(first.type,second.type,state.a,state.b)
+        : fusionGroups.recipes(first,second,result).some(([left,right]) => sameGroups(left,right,state.a,state.b));
+      if (!matches) continue;
       const attack = first.atk == null && second.atk == null ? null : Math.max(first.atk ?? 0,second.atk ?? 0);
       if (attack == null ? Number.isFinite(min) || Number.isFinite(max) : attack < min || attack > max) continue;
       if (!groups.has(result)) groups.set(result, []);
       groups.get(result).push([a,b,attack]);
     }
-    const guide = common.find(([a,b]) => (a===state.a && b===state.b)||(a===state.b && b===state.a));
+    const guide = !state.printedTypes && common.find(([a,b]) => (a===state.a && b===state.b)||(a===state.b && b===state.a));
     const groupHtml = [...groups].sort((a,b)=>b[1].length-a[1].length).map(([id,rows]) => {
       const atk = rows.map(row=>row[2]).filter(value=>value!=null);
       const observed = atk.length ? ` · ATK observado ${Math.min(...atk)}–${Math.max(...atk)}` : '';
-      const condition = attackRule(state.a,state.b,id);
+      const condition = !state.printedTypes && attackRule(state.a,state.b,id);
       return `<div class="panel"><details data-pairs="${id}"><summary>${escape(byId.get(id).name)} · ${rows.length} pares${observed}</summary><div class="pair-list"></div></details>
         ${condition ? `<p class="fusion-condition">${condition}</p>` : ''}</div>`;
     });
@@ -442,6 +428,7 @@ async function start() {
     if (d.recipe) {
       [state.a,state.b] = d.recipe.split('|');
       state.min = state.max = '';
+      state.printedTypes = false;
       renderFusions();
       if ('scrollFusion' in d) $('fusion-filters').scrollIntoView({block:'start'});
     }
