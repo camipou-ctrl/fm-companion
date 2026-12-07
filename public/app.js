@@ -1,3 +1,4 @@
+import { effects, equipEffects } from './card-effects.js';
 import { createFusionGroups } from './fusion-groups.js';
 import { chain, bestOrders, fusionIndex, assessCombo } from './engine.js';
 
@@ -46,9 +47,10 @@ connection();
 async function start() {
   const response = await fetch('./data.json');
   if (!response.ok) throw new Error('No se pudo cargar la base');
-  const [data, art] = await Promise.all([
+  const [data, art, details] = await Promise.all([
     response.json(),
     fetch('./art.json').then(res => res.ok ? res.json() : {}).catch(() => ({})),
+    fetch('./card-details.json').then(res => res.ok ? res.json() : {}).catch(() => ({})),
   ]);
   document.addEventListener('error', event => {
     if (event.target.matches?.('.card-art img')) event.target.hidden = true;
@@ -174,6 +176,44 @@ async function start() {
       ${total > 1 ? `<div class="actions pager"><button data-page="-1" ${state.page===1?'disabled':''}>Anterior</button>
       <span>Página ${state.page} de ${total}</span><button data-page="1" ${state.page===total?'disabled':''}>Siguiente</button></div>` : ''}`;
   }
+  const attributes = {Dark:'Oscuridad', Light:'Luz', Earth:'Tierra', Water:'Agua', Fire:'Fuego', Wind:'Viento'};
+  const stars = {Sun:'Sol', Moon:'Luna', Mercury:'Mercurio', Venus:'Venus', Mars:'Marte',
+    Jupiter:'Júpiter', Saturn:'Saturno', Uranus:'Urano', Neptune:'Neptuno', Pluto:'Plutón'};
+  const equipmentByMonster = new Map();
+  for (const [equip, monsters] of Object.entries(details.equips ?? {})) {
+    for (const id of monsters) {
+      if (equipEffects[equip]) continue;
+      if (!equipmentByMonster.has(id)) equipmentByMonster.set(id, []);
+      equipmentByMonster.get(id).push(Number(equip));
+    }
+  }
+  function describeCard(c) {
+    const ritual = details.rituals?.[c.id];
+    if (ritual) {
+      const [result, ...materials] = ritual;
+      return `<h3>Efecto en PS1</h3><p>Invoca a ${cardLink(result)}. Para activar el ritual, pon estos tres monstruos boca arriba en tu campo.</p>
+        <ul>${materials.map(id => `<li>${cardLink(id)}</li>`).join('')}</ul>`;
+    }
+    if (c.type === 'Equip') {
+      const bonus = c.id === 657 ? '1.000' : '500';
+      const text = equipEffects[c.id] ?? `Aumenta en ${bonus} el ATK y la DEF de un monstruo compatible.`;
+      const targets = equipEffects[c.id] ? [] : (details.equips?.[c.id] ?? []);
+      return `<h3>Efecto en PS1</h3><p>${text}</p>
+        ${targets.length ? `<details><summary>Monstruos compatibles (${targets.length})</summary>
+        <div class="compatible-list">${targets.map(cardLink).join('')}</div></details>` : ''}`;
+    }
+    if (effects[c.id]) return `<h3>Efecto en PS1</h3><p>${effects[c.id]}</p>`;
+    const profile = details.monsters?.[c.id];
+    if (!profile) return '';
+    const [attribute, first, second] = profile;
+    const role = c.atk > c.def ? 'Tiene más ATK que DEF.' : c.def > c.atk
+      ? 'Tiene más DEF que ATK.' : 'Tiene el mismo ATK y DEF.';
+    const equips = equipmentByMonster.get(c.id) ?? [];
+    return `<h3>Descripción</h3><p>Monstruo de tipo ${types[c.type]} y atributo ${attributes[attribute]}. ${role}</p>
+      <p>Estrellas guardianas · <strong>${stars[first]}</strong> y <strong>${stars[second]}</strong></p>
+      ${equips.length ? `<details><summary>Equipos compatibles (${equips.length})</summary>
+      <div class="compatible-list">${equips.map(cardLink).join('')}</div></details>` : ''}`;
+  }
   function showCard(id) {
     const c = byId.get(id);
     activeCard = id;
@@ -184,7 +224,7 @@ async function start() {
       <p>${c.atk == null ? '' : `ATK ${c.atk} · DEF ${c.def} · Nivel ${c.level}<br>`}
       Código ${c.code ? `<strong>${c.code}</strong>` : 'no disponible'} · ${c.cost == null ? 'Sin canje' : `★ ${num.format(c.cost)}`}</p>
       <div class="actions">${qty(id)}<button data-calc="${id}" ${state.hand.length>=5?'disabled':''}>Añadir a calculadora</button></div>
-      <div class="stack"><details class="group" open><summary>Drops (${byCard.get(id).length})</summary>${dropTable(byCard.get(id),false)}</details>
+      <div class="stack"><section class="panel card-description">${describeCard(c)}</section><details class="group" open><summary>Drops (${byCard.get(id).length})</summary>${dropTable(byCard.get(id),false)}</details>
       <details class="group"><summary>Fusiones como material (${fusionRows.length})</summary>
       ${fusionRows.length ? `<div class="table"><table><thead><tr><th>Material</th><th>Resultado</th></tr></thead><tbody>
       ${fusionRows.map(([a,b])=>`<tr><td>${cardLink(a)}</td><td>${cardLink(b)}</td></tr>`).join('')}</tbody></table></div>` : '<p>Sin fusiones registradas.</p>'}</details></div>`;

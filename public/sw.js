@@ -1,7 +1,7 @@
 const PREFIX = 'fm-companion-';
-const VERSION = PREFIX + 'v5';
+const VERSION = PREFIX + 'v6';
 const ART_CACHE = PREFIX + 'art';
-const FILES = ['./', './index.html', './style.css', './app.js', './engine.js', './fusion-groups.js',
+const FILES = ['./', './index.html', './style.css', './app.js', './engine.js', './fusion-groups.js', './card-effects.js', './card-details.json',
   './data.json', './art.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {

@@ -18,6 +18,19 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("dialog")).to_contain_text("08124921")
     page.get_by_role("dialog").get_by_role("button", name="Añadir copia de Right Leg of the Forbidden One").click()
     page.get_by_role("button", name="Cerrar ficha").click()
+    for name, explanation in [
+        ("Mountain", "Dragón, Bestia alada y Trueno ganan 500 ATK y 500 DEF"),
+        ("Dragon Treasure", "Aumenta en 500 el ATK y la DEF"),
+        ("Gate Guardian Ritual", "tres monstruos boca arriba"),
+    ]:
+        page.get_by_label("Buscar carta").fill(name)
+        page.get_by_role("button", name=name, exact=True).click()
+        expect(page.locator(".card-description")).to_contain_text(explanation)
+        if name == "Dragon Treasure":
+            page.get_by_text("Monstruos compatibles", exact=False).click()
+            expect(page.locator(".compatible-list").get_by_role("button", name="Twin-headed Thunder Dragon")).to_be_visible()
+        page.get_by_role("button", name="Cerrar ficha").click()
+    page.get_by_label("Buscar carta").fill("")
     page.get_by_role("link", name="Colección").click()
     expect(page.get_by_text("1 de 722 cartas distintas", exact=False)).to_be_visible()
     page.get_by_role("link", name="Drops").click()

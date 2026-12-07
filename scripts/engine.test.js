@@ -61,3 +61,17 @@ test('fusion families use the recipe material groups and keep exact pairs intact
     assert.deepEqual(recipes(cards[a-1],cards[b-1],result),[expected]);
   }
 });
+
+test('all card profiles have gameplay details and valid related cards', async () => {
+  const {effects} = await import('../public/card-effects.js');
+  const details = JSON.parse(readFileSync(new URL('../public/card-details.json', import.meta.url)));
+  for (const [id,,type] of data.cards) {
+    if (type === 'Magic' || type === 'Trap') assert.ok(effects[id], id);
+    else if (type === 'Equip') assert.ok(details.equips[id]?.length, id);
+    else if (type === 'Ritual') {
+      assert.equal(details.rituals[id]?.length,4,id);
+      assert.ok(details.rituals[id].every(card => details.monsters[card]),id);
+    } else assert.equal(details.monsters[id]?.length,3,id);
+  }
+  assert.ok(details.equips[315].includes(613));
+});
